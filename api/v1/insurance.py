@@ -1,36 +1,38 @@
 """Insurance API endpoints."""
 
-from typing import Optional
-from fastapi import APIRouter, HTTPException, status, Depends
-from beanie import PydanticObjectId
-from pydantic import BaseModel, EmailStr
-from models.insurance import Insurance, InsuranceBooking, InsuranceStatus
-from models.user import User
-from core.security import get_current_active_user, get_optional_user
 import random
 import string
+from typing import Optional
 
+from beanie import PydanticObjectId
+from core.security import get_current_active_user, get_optional_user, verify_csrf
+from fastapi import APIRouter, Depends, HTTPException, status
+from models.insurance import Insurance, InsuranceBooking, InsuranceStatus
+from models.user import User
+from pydantic import BaseModel, EmailStr
 
 router = APIRouter()
 
 
 # ─── Schemas ──────────────────────────────────────────────────────────────────
 
+
 class InsuranceBookingCreate(BaseModel):
     plan_id: str
     first_name: str
     last_name: str
     national_id: str
-    birth_date: str          # ISO string YYYY-MM-DD
+    birth_date: str  # ISO string YYYY-MM-DD
     destination: str
-    start_date: str          # ISO string YYYY-MM-DD
-    end_date: str            # ISO string YYYY-MM-DD
+    start_date: str  # ISO string YYYY-MM-DD
+    end_date: str  # ISO string YYYY-MM-DD
     phone: str
     email: EmailStr
 
 
 class InsuranceBookingResponse(BaseModel):
     """Typed response returned after creating an insurance booking."""
+
     id: str
     tracking_code: str
     status: str
@@ -47,6 +49,7 @@ class InsuranceBookingResponse(BaseModel):
 
 
 # ─── Plans ────────────────────────────────────────────────────────────────────
+
 
 @router.get("/plans")
 async def get_insurance_plans():
@@ -77,10 +80,16 @@ async def get_insurance_plan(plan_id: str):
 
 # ─── Bookings ─────────────────────────────────────────────────────────────────
 
-@router.post("/bookings", status_code=status.HTTP_201_CREATED, response_model=InsuranceBookingResponse)
+
+@router.post(
+    "/bookings",
+    status_code=status.HTTP_201_CREATED,
+    response_model=InsuranceBookingResponse,
+)
 async def create_insurance_booking(
     data: InsuranceBookingCreate,
     current_user: Optional[User] = Depends(get_optional_user),
+    _csrf: None = Depends(verify_csrf),
 ):
     """
     Create a new insurance booking.

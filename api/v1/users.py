@@ -1,19 +1,32 @@
 """User API endpoints."""
 
-from datetime import datetime, timedelta
-from fastapi import APIRouter, HTTPException, status, Depends
-from models.user import User
-from schemas.user import UserCreate, UserResponse, UserLogin, Token, UserUpdate
+from datetime import datetime
+
 from core.security import (
+    REFRESH_TOKEN_COOKIE,
+    clear_auth_cookies,
     create_access_token,
     create_refresh_token,
-    get_current_user,
+    generate_csrf_token,
     get_current_active_user,
+    get_current_user,
+    set_auth_cookies,
+    verify_csrf,
+    verify_token,
 )
-from core.config import settings
-
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from models.user import User
+from schemas.user import UserCreate, UserLogin, UserResponse, UserUpdate
 
 router = APIRouter()
+
+
+def _issue_session(response: Response, user: User) -> None:
+    """Create a fresh access/refresh/csrf token set and attach it as cookies."""
+    access_token = create_access_token(data={"sub": str(user.id)})
+    refresh_token = create_refresh_token(data={"sub": str(user.id)})
+    csrf_token = generate_csrf_token()
+    set_auth_cookies(response, access_token, refresh_token, csrf_token)
 
 
 @router.post(
@@ -52,9 +65,14 @@ async def register(user_data: UserCreate):
     )
 
 
-@router.post("/login", response_model=Token)
-async def login(credentials: UserLogin):
-    """Login user and return tokens."""
+@router.post("/login", response_model=UserResponse)
+async def login(credentials: UserLogin, response: Response):
+    """Login user.
+
+    Tokens are never returned in the response body — they're set as
+    httpOnly cookies so client-side JavaScript can't read them (mitigates
+    XSS-based token theft). The frontend just gets the user profile back.
+    """
     user = await User.find_one(User.email == credentials.email)
 
     if not user or not user.verify_password(credentials.password):
@@ -69,15 +87,73 @@ async def login(credentials: UserLogin):
             status_code=status.HTTP_400_BAD_REQUEST, detail="Inactive user"
         )
 
-    # Create tokens
-    access_token = create_access_token(data={"sub": str(user.id)})
-    refresh_token = create_refresh_token(data={"sub": str(user.id)})
+    _issue_session(response, user)
 
     # Update last login
     user.last_login = datetime.utcnow()
     await user.save()
 
-    return Token(access_token=access_token, refresh_token=refresh_token)
+    return UserResponse(
+        id=str(user.id),
+        email=user.email,
+        phone=user.phone,
+        first_name=user.first_name,
+        last_name=user.last_name,
+        is_active=user.is_active,
+        is_staff=user.is_staff,
+        is_superuser=user.is_superuser,
+        date_joined=user.date_joined,
+        last_login=user.last_login,
+    )
+
+
+@router.post("/refresh", response_model=UserResponse)
+async def refresh_session(
+    request: Request, response: Response, _csrf: None = Depends(verify_csrf)
+):
+    """Issue a new access/refresh token pair from a valid refresh-token cookie."""
+    refresh_token = request.cookies.get(REFRESH_TOKEN_COOKIE)
+    if not refresh_token:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Missing refresh token",
+        )
+
+    payload = verify_token(refresh_token, expected_type="refresh")
+    user_id = payload.get("sub")
+    if not user_id:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid refresh token"
+        )
+
+    user = await User.get(user_id)
+    if not user or not user.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found"
+        )
+
+    # Rotate both tokens (and the CSRF token) on every refresh.
+    _issue_session(response, user)
+
+    return UserResponse(
+        id=str(user.id),
+        email=user.email,
+        phone=user.phone,
+        first_name=user.first_name,
+        last_name=user.last_name,
+        is_active=user.is_active,
+        is_staff=user.is_staff,
+        is_superuser=user.is_superuser,
+        date_joined=user.date_joined,
+        last_login=user.last_login,
+    )
+
+
+@router.post("/logout")
+async def logout(response: Response, _csrf: None = Depends(verify_csrf)):
+    """Clear all auth cookies."""
+    clear_auth_cookies(response)
+    return {"detail": "Logged out"}
 
 
 @router.get("/me", response_model=UserResponse)
@@ -99,7 +175,9 @@ async def get_current_user_info(current_user: User = Depends(get_current_active_
 
 @router.put("/me", response_model=UserResponse)
 async def update_current_user(
-    user_update: UserUpdate, current_user: User = Depends(get_current_active_user)
+    user_update: UserUpdate,
+    current_user: User = Depends(get_current_active_user),
+    _csrf: None = Depends(verify_csrf),
 ):
     """Update current user information."""
     if user_update.phone is not None:

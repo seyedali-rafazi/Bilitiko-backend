@@ -29,19 +29,18 @@ Insurance plans (manual CRUD)
 
 from __future__ import annotations
 
+import secrets
 from datetime import datetime, timedelta
 from typing import List, Optional
 
 from beanie import PydanticObjectId
-from fastapi import APIRouter, Header, HTTPException, Query, status
-from pydantic import BaseModel, Field
-
 from core.config import settings
 from core.seeder import clean_future_data, run_full_seed
-from models.flight import Flight, FlightClass, City, PopularFlight
+from fastapi import APIRouter, Header, HTTPException, Query, status
+from models.flight import City, Flight, FlightClass, PopularFlight
 from models.insurance import Insurance
-from models.transport import TransportTrip, TransportType, TransportRoute
-
+from models.transport import TransportRoute, TransportTrip, TransportType
+from pydantic import BaseModel, Field
 
 router = APIRouter()
 
@@ -50,8 +49,9 @@ router = APIRouter()
 # Auth helper
 # ─────────────────────────────────────────────────────────────────────────────
 
+
 def _require_admin_key(key: Optional[str]) -> None:
-    if not key or key != settings.SECRET_KEY:
+    if not key or not secrets.compare_digest(key, settings.SECRET_KEY):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Invalid or missing X-Admin-Key header",
@@ -59,16 +59,21 @@ def _require_admin_key(key: Optional[str]) -> None:
 
 
 def _not_found(label: str):
-    raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"{label} not found")
+    raise HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND, detail=f"{label} not found"
+    )
 
 
 def _bad_id(label: str):
-    raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Invalid {label} ID")
+    raise HTTPException(
+        status_code=status.HTTP_400_BAD_REQUEST, detail=f"Invalid {label} ID"
+    )
 
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Request schemas
 # ─────────────────────────────────────────────────────────────────────────────
+
 
 class SeedRequest(BaseModel):
     days: int = Field(default=7, ge=1, le=30)
@@ -164,6 +169,7 @@ class InsurancePlanUpdate(BaseModel):
 # Seeding endpoints
 # ─────────────────────────────────────────────────────────────────────────────
 
+
 @router.post("/seed", status_code=status.HTTP_200_OK, tags=["admin"])
 async def seed_data(
     body: SeedRequest = SeedRequest(),
@@ -172,7 +178,9 @@ async def seed_data(
     """Auto-generate flights, buses and trains for all city permutations."""
     _require_admin_key(x_admin_key)
     started_at = datetime.utcnow()
-    result = await run_full_seed(days=body.days, trips_per_pair=body.trips_per_pair, clean=body.clean)
+    result = await run_full_seed(
+        days=body.days, trips_per_pair=body.trips_per_pair, clean=body.clean
+    )
     elapsed = (datetime.utcnow() - started_at).total_seconds()
     return {"success": True, "elapsed_seconds": round(elapsed, 2), "summary": result}
 
@@ -194,7 +202,7 @@ async def seed_status(
 ):
     """Return record counts per collection."""
     _require_admin_key(x_admin_key)
-    today  = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
+    today = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
     future = today + timedelta(days=7)
     return {
         "cities": await City.find_all().count(),
@@ -216,6 +224,7 @@ async def seed_status(
 # ─────────────────────────────────────────────────────────────────────────────
 # Flight CRUD
 # ─────────────────────────────────────────────────────────────────────────────
+
 
 @router.post("/flights", status_code=status.HTTP_201_CREATED, tags=["admin-flights"])
 async def create_flight(
@@ -245,11 +254,13 @@ async def list_flights(
     if destination:
         query = query.find(Flight.destination == destination)
     flights = await query.skip(skip).limit(limit).to_list()
-    total   = await Flight.find().count()
+    total = await Flight.find().count()
     return {"total": total, "skip": skip, "limit": limit, "results": flights}
 
 
-@router.put("/flights/{flight_id}", status_code=status.HTTP_200_OK, tags=["admin-flights"])
+@router.put(
+    "/flights/{flight_id}", status_code=status.HTTP_200_OK, tags=["admin-flights"]
+)
 async def update_flight(
     flight_id: str,
     body: FlightUpdate,
@@ -272,7 +283,9 @@ async def update_flight(
     return flight
 
 
-@router.delete("/flights/{flight_id}", status_code=status.HTTP_200_OK, tags=["admin-flights"])
+@router.delete(
+    "/flights/{flight_id}", status_code=status.HTTP_200_OK, tags=["admin-flights"]
+)
 async def delete_flight(
     flight_id: str,
     x_admin_key: Optional[str] = Header(None, alias="X-Admin-Key"),
@@ -293,7 +306,10 @@ async def delete_flight(
 # Transport (Bus / Train) CRUD
 # ─────────────────────────────────────────────────────────────────────────────
 
-@router.post("/transport", status_code=status.HTTP_201_CREATED, tags=["admin-transport"])
+
+@router.post(
+    "/transport", status_code=status.HTTP_201_CREATED, tags=["admin-transport"]
+)
 async def create_transport_trip(
     body: TransportCreate,
     x_admin_key: Optional[str] = Header(None, alias="X-Admin-Key"),
@@ -328,7 +344,9 @@ async def list_transport_trips(
     return {"total": total, "skip": skip, "limit": limit, "results": trips}
 
 
-@router.put("/transport/{trip_id}", status_code=status.HTTP_200_OK, tags=["admin-transport"])
+@router.put(
+    "/transport/{trip_id}", status_code=status.HTTP_200_OK, tags=["admin-transport"]
+)
 async def update_transport_trip(
     trip_id: str,
     body: TransportUpdate,
@@ -351,7 +369,9 @@ async def update_transport_trip(
     return trip
 
 
-@router.delete("/transport/{trip_id}", status_code=status.HTTP_200_OK, tags=["admin-transport"])
+@router.delete(
+    "/transport/{trip_id}", status_code=status.HTTP_200_OK, tags=["admin-transport"]
+)
 async def delete_transport_trip(
     trip_id: str,
     x_admin_key: Optional[str] = Header(None, alias="X-Admin-Key"),
@@ -372,7 +392,10 @@ async def delete_transport_trip(
 # Insurance plan CRUD
 # ─────────────────────────────────────────────────────────────────────────────
 
-@router.post("/insurance/plans", status_code=status.HTTP_201_CREATED, tags=["admin-insurance"])
+
+@router.post(
+    "/insurance/plans", status_code=status.HTTP_201_CREATED, tags=["admin-insurance"]
+)
 async def create_insurance_plan(
     body: InsurancePlanCreate,
     x_admin_key: Optional[str] = Header(None, alias="X-Admin-Key"),
@@ -384,7 +407,9 @@ async def create_insurance_plan(
     return plan
 
 
-@router.get("/insurance/plans", status_code=status.HTTP_200_OK, tags=["admin-insurance"])
+@router.get(
+    "/insurance/plans", status_code=status.HTTP_200_OK, tags=["admin-insurance"]
+)
 async def list_insurance_plans(
     skip: int = Query(0, ge=0),
     limit: int = Query(20, ge=1, le=100),
@@ -397,7 +422,11 @@ async def list_insurance_plans(
     return {"total": total, "skip": skip, "limit": limit, "results": plans}
 
 
-@router.put("/insurance/plans/{plan_id}", status_code=status.HTTP_200_OK, tags=["admin-insurance"])
+@router.put(
+    "/insurance/plans/{plan_id}",
+    status_code=status.HTTP_200_OK,
+    tags=["admin-insurance"],
+)
 async def update_insurance_plan(
     plan_id: str,
     body: InsurancePlanUpdate,
@@ -420,7 +449,11 @@ async def update_insurance_plan(
     return plan
 
 
-@router.delete("/insurance/plans/{plan_id}", status_code=status.HTTP_200_OK, tags=["admin-insurance"])
+@router.delete(
+    "/insurance/plans/{plan_id}",
+    status_code=status.HTTP_200_OK,
+    tags=["admin-insurance"],
+)
 async def delete_insurance_plan(
     plan_id: str,
     x_admin_key: Optional[str] = Header(None, alias="X-Admin-Key"),

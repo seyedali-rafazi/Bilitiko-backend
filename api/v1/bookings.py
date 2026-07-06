@@ -1,19 +1,21 @@
 """Booking API endpoints."""
 
 from typing import List, Optional
-from fastapi import APIRouter, HTTPException, status, Depends
+
 from beanie import PydanticObjectId
+from core.security import get_current_active_user, get_optional_user, verify_csrf
+from fastapi import APIRouter, Depends, HTTPException, status
 from models.booking import Booking
 from models.user import User
-from core.security import get_optional_user, get_current_active_user
-
 
 router = APIRouter()
 
 
 @router.post("/", status_code=status.HTTP_201_CREATED)
 async def create_booking(
-    booking_data: dict, current_user: Optional[User] = Depends(get_optional_user)
+    booking_data: dict,
+    current_user: Optional[User] = Depends(get_optional_user),
+    _csrf: None = Depends(verify_csrf),
 ):
     """Create a new booking."""
     # Generate tracking code
@@ -87,7 +89,9 @@ async def get_booking(
 
 @router.put("/{booking_id}/cancel")
 async def cancel_booking(
-    booking_id: str, current_user: User = Depends(get_current_active_user)
+    booking_id: str,
+    current_user: User = Depends(get_current_active_user),
+    _csrf: None = Depends(verify_csrf),
 ):
     """Cancel a booking."""
     try:
