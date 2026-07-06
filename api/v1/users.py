@@ -3,6 +3,7 @@
 from datetime import datetime
 
 from core.security import (
+    CSRF_COOKIE,
     REFRESH_TOKEN_COOKIE,
     clear_auth_cookies,
     create_access_token,
@@ -21,12 +22,13 @@ from schemas.user import UserCreate, UserLogin, UserResponse, UserUpdate
 router = APIRouter()
 
 
-def _issue_session(response: Response, user: User) -> None:
+def _issue_session(response: Response, user: User) -> str:
     """Create a fresh access/refresh/csrf token set and attach it as cookies."""
     access_token = create_access_token(data={"sub": str(user.id)})
     refresh_token = create_refresh_token(data={"sub": str(user.id)})
     csrf_token = generate_csrf_token()
     set_auth_cookies(response, access_token, refresh_token, csrf_token)
+    return csrf_token
 
 
 @router.post(
@@ -87,7 +89,7 @@ async def login(credentials: UserLogin, response: Response):
             status_code=status.HTTP_400_BAD_REQUEST, detail="Inactive user"
         )
 
-    _issue_session(response, user)
+    csrf_token = _issue_session(response, user)
 
     # Update last login
     user.last_login = datetime.utcnow()
@@ -104,6 +106,7 @@ async def login(credentials: UserLogin, response: Response):
         is_superuser=user.is_superuser,
         date_joined=user.date_joined,
         last_login=user.last_login,
+        csrf_token=csrf_token,
     )
 
 
@@ -133,7 +136,7 @@ async def refresh_session(
         )
 
     # Rotate both tokens (and the CSRF token) on every refresh.
-    _issue_session(response, user)
+    csrf_token = _issue_session(response, user)
 
     return UserResponse(
         id=str(user.id),
@@ -146,6 +149,7 @@ async def refresh_session(
         is_superuser=user.is_superuser,
         date_joined=user.date_joined,
         last_login=user.last_login,
+        csrf_token=csrf_token,
     )
 
 
@@ -157,7 +161,9 @@ async def logout(response: Response, _csrf: None = Depends(verify_csrf)):
 
 
 @router.get("/me", response_model=UserResponse)
-async def get_current_user_info(current_user: User = Depends(get_current_active_user)):
+async def get_current_user_info(
+    request: Request, current_user: User = Depends(get_current_active_user)
+):
     """Get current user information."""
     return UserResponse(
         id=str(current_user.id),
@@ -170,6 +176,7 @@ async def get_current_user_info(current_user: User = Depends(get_current_active_
         is_superuser=current_user.is_superuser,
         date_joined=current_user.date_joined,
         last_login=current_user.last_login,
+        csrf_token=request.cookies.get(CSRF_COOKIE),
     )
 
 

@@ -37,6 +37,9 @@ class UserResponse(UserBase):
     is_superuser: bool
     date_joined: datetime
     last_login: Optional[datetime] = None
+    # Echoed on login/refresh/me so cross-origin frontends can send
+    # X-CSRF-Token (the csrf_token cookie lives on the API host).
+    csrf_token: Optional[str] = None
 
     class Config:
         from_attributes = True
