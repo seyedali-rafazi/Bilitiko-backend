@@ -42,7 +42,7 @@ app.add_middleware(
 
 
 # Import routers
-from api.v1 import users, flights, bookings, transport, insurance, admin
+from api.v1 import users, flights, bookings, transport, insurance, admin, admin_panel
 
 # Include routers
 app.include_router(users.router, prefix="/api/v1/users", tags=["users"])
@@ -51,6 +51,9 @@ app.include_router(bookings.router, prefix="/api/v1/bookings", tags=["bookings"]
 app.include_router(transport.router, prefix="/api/v1/transport", tags=["transport"])
 app.include_router(insurance.router, prefix="/api/v1/insurance", tags=["insurance"])
 app.include_router(admin.router, prefix="/api/v1/admin", tags=["admin"])
+app.include_router(
+    admin_panel.router, prefix="/api/v1/admin/panel", tags=["admin-panel"]
+)
 
 
 @app.get("/")

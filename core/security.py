@@ -18,7 +18,7 @@ from typing import Optional
 
 from fastapi import Depends, HTTPException, Request, Response, status
 from jose import JWTError, jwt
-from models.user import User
+from models.user import User, UserRole
 
 from core.config import settings
 
@@ -179,11 +179,22 @@ async def get_current_active_user(
     return current_user
 
 
-async def get_current_superuser(current_user: User = Depends(get_current_user)) -> User:
-    """Get current superuser."""
-    if not current_user.is_superuser:
+async def get_current_admin(current_user: User = Depends(get_current_user)) -> User:
+    """Allow Super Admin (0) and Admin (1) users."""
+    if current_user.get_effective_role() not in (UserRole.SUPER_ADMIN, UserRole.ADMIN):
         raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN, detail="Not enough permissions"
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Admin access required",
+        )
+    return current_user
+
+
+async def get_current_superuser(current_user: User = Depends(get_current_user)) -> User:
+    """Allow Super Admin (0) users only."""
+    if current_user.get_effective_role() != UserRole.SUPER_ADMIN:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Super Admin permissions required",
         )
     return current_user
 

@@ -3,6 +3,7 @@
 import asyncio
 import json
 from datetime import datetime
+from typing import Optional
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request as UrlRequest, urlopen
@@ -43,6 +44,25 @@ def _issue_session(response: Response, user: User) -> str:
     return csrf_token
 
 
+def _build_user_response(user: User, csrf_token: Optional[str] = None) -> UserResponse:
+    """Build a consistent UserResponse including the numeric role (0/1/2)."""
+    effective_role = user.get_effective_role()
+    return UserResponse(
+        id=str(user.id),
+        email=user.email,
+        phone=user.phone,
+        first_name=user.first_name,
+        last_name=user.last_name,
+        role=effective_role,
+        is_active=user.is_active,
+        is_staff=effective_role in (0, 1),
+        is_superuser=effective_role == 0,
+        date_joined=user.date_joined,
+        last_login=user.last_login,
+        csrf_token=csrf_token,
+    )
+
+
 @router.post(
     "/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED
 )
@@ -65,18 +85,7 @@ async def register(user_data: UserCreate):
     )
     await user.insert()
 
-    return UserResponse(
-        id=str(user.id),
-        email=user.email,
-        phone=user.phone,
-        first_name=user.first_name,
-        last_name=user.last_name,
-        is_active=user.is_active,
-        is_staff=user.is_staff,
-        is_superuser=user.is_superuser,
-        date_joined=user.date_joined,
-        last_login=user.last_login,
-    )
+    return _build_user_response(user)
 
 
 @router.post("/login", response_model=UserResponse)
@@ -107,19 +116,7 @@ async def login(credentials: UserLogin, response: Response):
     user.last_login = datetime.utcnow()
     await user.save()
 
-    return UserResponse(
-        id=str(user.id),
-        email=user.email,
-        phone=user.phone,
-        first_name=user.first_name,
-        last_name=user.last_name,
-        is_active=user.is_active,
-        is_staff=user.is_staff,
-        is_superuser=user.is_superuser,
-        date_joined=user.date_joined,
-        last_login=user.last_login,
-        csrf_token=csrf_token,
-    )
+    return _build_user_response(user, csrf_token=csrf_token)
 
 
 def _exchange_google_code(code: str, redirect_uri: str) -> dict:
@@ -228,19 +225,7 @@ async def google_login(payload: GoogleAuthRequest, response: Response):
 
     csrf_token = _issue_session(response, user)
 
-    return UserResponse(
-        id=str(user.id),
-        email=user.email,
-        phone=user.phone,
-        first_name=user.first_name,
-        last_name=user.last_name,
-        is_active=user.is_active,
-        is_staff=user.is_staff,
-        is_superuser=user.is_superuser,
-        date_joined=user.date_joined,
-        last_login=user.last_login,
-        csrf_token=csrf_token,
-    )
+    return _build_user_response(user, csrf_token=csrf_token)
 
 
 @router.post("/refresh", response_model=UserResponse)
@@ -271,19 +256,7 @@ async def refresh_session(
     # Rotate both tokens (and the CSRF token) on every refresh.
     csrf_token = _issue_session(response, user)
 
-    return UserResponse(
-        id=str(user.id),
-        email=user.email,
-        phone=user.phone,
-        first_name=user.first_name,
-        last_name=user.last_name,
-        is_active=user.is_active,
-        is_staff=user.is_staff,
-        is_superuser=user.is_superuser,
-        date_joined=user.date_joined,
-        last_login=user.last_login,
-        csrf_token=csrf_token,
-    )
+    return _build_user_response(user, csrf_token=csrf_token)
 
 
 @router.post("/logout")
@@ -298,18 +271,8 @@ async def get_current_user_info(
     request: Request, current_user: User = Depends(get_current_active_user)
 ):
     """Get current user information."""
-    return UserResponse(
-        id=str(current_user.id),
-        email=current_user.email,
-        phone=current_user.phone,
-        first_name=current_user.first_name,
-        last_name=current_user.last_name,
-        is_active=current_user.is_active,
-        is_staff=current_user.is_staff,
-        is_superuser=current_user.is_superuser,
-        date_joined=current_user.date_joined,
-        last_login=current_user.last_login,
-        csrf_token=request.cookies.get(CSRF_COOKIE),
+    return _build_user_response(
+        current_user, csrf_token=request.cookies.get(CSRF_COOKIE)
     )
 
 
@@ -329,18 +292,7 @@ async def update_current_user(
 
     await current_user.save()
 
-    return UserResponse(
-        id=str(current_user.id),
-        email=current_user.email,
-        phone=current_user.phone,
-        first_name=current_user.first_name,
-        last_name=current_user.last_name,
-        is_active=current_user.is_active,
-        is_staff=current_user.is_staff,
-        is_superuser=current_user.is_superuser,
-        date_joined=current_user.date_joined,
-        last_login=current_user.last_login,
-    )
+    return _build_user_response(current_user)
 
 
 # Made with Bob
