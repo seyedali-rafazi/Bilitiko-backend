@@ -1,7 +1,13 @@
 """User API endpoints."""
 
+import asyncio
+import json
 from datetime import datetime
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode
+from urllib.request import Request as UrlRequest, urlopen
 
+from core.config import settings
 from core.security import (
     CSRF_COOKIE,
     REFRESH_TOKEN_COOKIE,
@@ -17,7 +23,13 @@ from core.security import (
 )
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from models.user import User
-from schemas.user import UserCreate, UserLogin, UserResponse, UserUpdate
+from schemas.user import (
+    GoogleAuthRequest,
+    UserCreate,
+    UserLogin,
+    UserResponse,
+    UserUpdate,
+)
 
 router = APIRouter()
 
@@ -94,6 +106,127 @@ async def login(credentials: UserLogin, response: Response):
     # Update last login
     user.last_login = datetime.utcnow()
     await user.save()
+
+    return UserResponse(
+        id=str(user.id),
+        email=user.email,
+        phone=user.phone,
+        first_name=user.first_name,
+        last_name=user.last_name,
+        is_active=user.is_active,
+        is_staff=user.is_staff,
+        is_superuser=user.is_superuser,
+        date_joined=user.date_joined,
+        last_login=user.last_login,
+        csrf_token=csrf_token,
+    )
+
+
+def _exchange_google_code(code: str, redirect_uri: str) -> dict:
+    """Exchange a Google OAuth authorization code for verified user info."""
+    token_body = urlencode(
+        {
+            "code": code,
+            "client_id": settings.GOOGLE_CLIENT_ID,
+            "client_secret": settings.GOOGLE_CLIENT_SECRET,
+            "redirect_uri": redirect_uri,
+            "grant_type": "authorization_code",
+        }
+    ).encode("utf-8")
+
+    token_req = UrlRequest(
+        "https://oauth2.googleapis.com/token",
+        data=token_body,
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+        method="POST",
+    )
+    try:
+        with urlopen(token_req, timeout=15) as resp:
+            token_data = json.loads(resp.read().decode("utf-8"))
+    except HTTPError as exc:
+        err_body = exc.read().decode("utf-8", errors="ignore")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=f"Google token exchange failed: {err_body or exc.reason}",
+        )
+    except URLError:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Unable to reach Google authentication servers",
+        )
+
+    google_access_token = token_data.get("access_token")
+    if not google_access_token:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Google did not return an access token",
+        )
+
+    userinfo_req = UrlRequest(
+        "https://www.googleapis.com/oauth2/v3/userinfo",
+        headers={"Authorization": f"Bearer {google_access_token}"},
+        method="GET",
+    )
+    try:
+        with urlopen(userinfo_req, timeout=15) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except (HTTPError, URLError):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Failed to fetch Google user profile",
+        )
+
+
+@router.post("/google", response_model=UserResponse)
+async def google_login(payload: GoogleAuthRequest, response: Response):
+    """Continue with Google: exchange OAuth code, find/create user, issue cookies."""
+    if not settings.GOOGLE_CLIENT_ID or not settings.GOOGLE_CLIENT_SECRET:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Google OAuth is not configured on the server",
+        )
+
+    google_user = await asyncio.to_thread(
+        _exchange_google_code, payload.code, payload.redirect_uri
+    )
+
+    email = (google_user.get("email") or "").strip().lower()
+    if not email or not google_user.get("email_verified", False):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Google account email is missing or unverified",
+        )
+
+    google_sub = google_user.get("sub")
+    user = await User.find_one(User.email == email)
+
+    if user:
+        if not user.is_active:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST, detail="Inactive user"
+            )
+        if google_sub and not user.google_id:
+            user.google_id = google_sub
+        user.last_login = datetime.utcnow()
+        await user.save()
+    else:
+        given_name = (google_user.get("given_name") or "").strip()
+        family_name = (google_user.get("family_name") or "").strip()
+        if not given_name:
+            given_name = (google_user.get("name") or email.split("@")[0]).strip()
+
+        user = User(
+            email=email,
+            first_name=given_name,
+            last_name=family_name,
+            hashed_password="",
+            google_id=google_sub,
+            auth_provider="google",
+            last_login=datetime.utcnow(),
+        )
+        await user.insert()
+
+    csrf_token = _issue_session(response, user)
 
     return UserResponse(
         id=str(user.id),

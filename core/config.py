@@ -58,6 +58,10 @@ class Settings(BaseSettings):
     COOKIE_SAMESITE: str = config("COOKIE_SAMESITE", default="none", cast=str)
     COOKIE_DOMAIN: str = config("COOKIE_DOMAIN", default="", cast=str)
 
+    # Google OAuth 2.0
+    GOOGLE_CLIENT_ID: str = config("GOOGLE_CLIENT_ID", default="", cast=str)
+    GOOGLE_CLIENT_SECRET: str = config("GOOGLE_CLIENT_SECRET", default="", cast=str)
+
     @property
     def cookie_domain(self) -> Optional[str]:
         """Return the cookie domain, or None for a host-only cookie."""

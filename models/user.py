@@ -14,7 +14,9 @@ class User(Document):
     phone: Optional[str] = None
     first_name: str
     last_name: str
-    hashed_password: str
+    hashed_password: str = ""
+    google_id: Optional[str] = None
+    auth_provider: str = "local"
 
     is_active: bool = True
     is_staff: bool = False
@@ -31,6 +33,8 @@ class User(Document):
 
     def verify_password(self, plain_password: str) -> bool:
         """Verify a password against the hash."""
+        if not self.hashed_password:
+            return False
         return bcrypt.checkpw(
             plain_password.encode("utf-8"),
             self.hashed_password.encode("utf-8"),

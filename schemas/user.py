@@ -52,6 +52,13 @@ class UserLogin(BaseModel):
     password: str
 
 
+class GoogleAuthRequest(BaseModel):
+    """Google OAuth authorization-code exchange payload."""
+
+    code: str = Field(min_length=1)
+    redirect_uri: str = Field(min_length=1)
+
+
 class Token(BaseModel):
     """Token response schema."""
 
