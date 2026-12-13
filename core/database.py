@@ -31,6 +31,7 @@ class Database:
         from models.transport import TransportTrip, TransportRoute
         from models.insurance import Insurance, InsuranceBooking
         from models.support_ticket import SupportTicket
+        from models.contact_message import ContactMessage
 
         # Initialize Beanie with all document models
         await init_beanie(
@@ -47,6 +48,7 @@ class Database:
                 Insurance,
                 InsuranceBooking,
                 SupportTicket,
+                ContactMessage,
             ],
         )
         print(f"Connected to MongoDB: {settings.MONGODB_NAME}")

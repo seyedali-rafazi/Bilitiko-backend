@@ -9,7 +9,6 @@ from beanie import PydanticObjectId
 from core.security import (
     get_current_active_user,
     get_current_admin,
-    get_optional_user,
     verify_csrf,
 )
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -81,17 +80,12 @@ async def _get_ticket_or_404(ticket_id: str) -> SupportTicket:
 )
 async def create_support_ticket(
     payload: TicketCreateRequest,
-    current_user: Optional[User] = Depends(get_optional_user),
+    current_user: User = Depends(get_current_active_user),
+    _csrf: None = Depends(verify_csrf),
 ):
-    """Create a new support ticket from /contact (works for both guests and logged-in users)."""
-    normalized_email = payload.email.strip().lower()
-    user_id: Optional[str] = str(current_user.id) if current_user else None
-
-    # If guest entered an email belonging to an existing account, link it automatically
-    if not user_id:
-        matched_user = await User.find_one(User.email == normalized_email)
-        if matched_user:
-            user_id = str(matched_user.id)
+    """Create a new support ticket from /profile?tab=support (logged-in users only)."""
+    normalized_email = str(current_user.email).strip().lower()
+    user_name = current_user.get_full_name().strip() or normalized_email
 
     now = datetime.utcnow()
     ticket_number = _generate_ticket_number()
@@ -100,7 +94,7 @@ async def create_support_ticket(
 
     initial_message = TicketMessage(
         sender_role="user",
-        sender_name=payload.name.strip(),
+        sender_name=user_name,
         sender_email=normalized_email,
         body=payload.message.strip(),
         created_at=now,
@@ -108,8 +102,8 @@ async def create_support_ticket(
 
     ticket = SupportTicket(
         ticket_number=ticket_number,
-        user_id=user_id,
-        name=payload.name.strip(),
+        user_id=str(current_user.id),
+        name=user_name,
         email=normalized_email,
         subject=payload.subject.strip(),
         status="open",

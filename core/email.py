@@ -130,3 +130,76 @@ async def send_otp_email(to_email: str, first_name: str, otp_code: str) -> None:
         html_body,
         text_body,
     )
+
+
+async def send_contact_reply_email(
+    to_email: str,
+    user_name: str,
+    reference_code: str,
+    subject: str,
+    reply_body: str,
+    admin_name: str,
+) -> None:
+    """Send a Persian HTML email replying to a /contact email-support message via Resend."""
+    safe_name = html.escape(user_name.strip() or "کاربر گرامی")
+    safe_subject = html.escape(subject.strip())
+    safe_reply = html.escape(reply_body.strip()).replace("\n", "<br />")
+    safe_admin = html.escape(admin_name.strip() or "تیم پشتیبانی بیلیتیکو")
+    safe_ref = html.escape(reference_code)
+
+    email_subject = f"پاسخ پشتیبانی بیلیتیکو ({reference_code}): {subject.strip()}"
+
+    html_body = f"""<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>پاسخ پشتیبانی بیلیتیکو</title>
+  </head>
+  <body style="margin:0;padding:0;background-color:#f4f8fb;font-family:Tahoma,'Segoe UI',Arial,sans-serif;direction:rtl;text-align:right;color:#1f2937;">
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="padding:32px 16px;">
+      <tr>
+        <td align="center">
+          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background-color:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #e3ecf2;">
+            <tr>
+              <td style="background:linear-gradient(135deg,#1d91cc 0%,#11577a 100%);padding:24px 28px;text-align:center;">
+                <h1 style="margin:0;color:#ffffff;font-size:22px;font-weight:700;">پشتیبانی بیلیتیکو</h1>
+                <p style="margin:6px 0 0;color:#e0f2fe;font-size:13px;">کد پیگیری پیام: <span dir="ltr" style="font-family:monospace;font-weight:700;">{safe_ref}</span></p>
+              </td>
+            </tr>
+            <tr>
+              <td style="padding:28px;">
+                <p style="margin:0 0 12px;font-size:15px;line-height:1.8;">سلام <strong>{safe_name}</strong> عزیز،</p>
+                <p style="margin:0 0 16px;font-size:14px;line-height:1.8;color:#4b5563;">
+                  پاسخ کارشناس پشتیبانی بیلیتیکو به پیام شما با موضوع <strong>«{safe_subject}»</strong>:
+                </p>
+                <div style="background-color:#f5f9fc;border:1px solid #c6e4f5;border-right:4px solid #1d91cc;border-radius:12px;padding:16px 18px;margin:0 0 20px;font-size:14px;line-height:1.9;color:#1f2937;">
+                  {safe_reply}
+                </div>
+                <p style="margin:0;font-size:12px;line-height:1.7;color:#6b7280;">
+                  پاسخ‌دهنده: <strong>{safe_admin}</strong>
+                </p>
+              </td>
+            </tr>
+          </table>
+        </td>
+      </tr>
+    </table>
+  </body>
+</html>
+"""
+
+    text_body = (
+        f"سلام {user_name.strip() or 'کاربر گرامی'}،\n\n"
+        f"پاسخ پشتیبانی بیلیتیکو به پیام {reference_code} ({subject.strip()}):\n\n"
+        f"{reply_body.strip()}\n\n"
+        f"پاسخ‌دهنده: {admin_name.strip() or 'تیم پشتیبانی بیلیتیکو'}"
+    )
+
+    await asyncio.to_thread(
+        _send_resend_email_sync,
+        to_email,
+        email_subject,
+        html_body,
+        text_body,
+    )
