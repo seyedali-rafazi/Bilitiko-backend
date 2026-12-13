@@ -1,14 +1,18 @@
 """User API endpoints."""
 
 import asyncio
+import hashlib
+import hmac
 import json
-from datetime import datetime
+import secrets
+from datetime import datetime, timedelta
 from typing import Optional
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request as UrlRequest, urlopen
 
 from core.config import settings
+from core.email import send_otp_email
 from core.security import (
     CSRF_COOKIE,
     REFRESH_TOKEN_COOKIE,
@@ -26,10 +30,13 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from models.user import User
 from schemas.user import (
     GoogleAuthRequest,
+    OtpSentResponse,
+    ResendOtpRequest,
     UserCreate,
     UserLogin,
     UserResponse,
     UserUpdate,
+    VerifyOtpRequest,
 )
 
 router = APIRouter()
@@ -44,6 +51,29 @@ def _issue_session(response: Response, user: User) -> str:
     return csrf_token
 
 
+_PERSIAN_ARABIC_DIGITS = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
+
+
+def _normalize_otp_code(code: str) -> str:
+    """Trim whitespace and normalize Persian/Arabic digits to ASCII."""
+    return code.strip().translate(_PERSIAN_ARABIC_DIGITS)
+
+
+def _generate_otp_code() -> str:
+    """Generate a cryptographically secure 6-digit numeric OTP."""
+    return f"{secrets.randbelow(1_000_000):06d}"
+
+
+def _hash_otp_code(email: str, code: str) -> str:
+    """Compute an HMAC-SHA256 digest of the OTP bound to the user's email."""
+    message = f"{email.strip().lower()}:{code}".encode("utf-8")
+    return hmac.new(
+        settings.SECRET_KEY.encode("utf-8"),
+        message,
+        hashlib.sha256,
+    ).hexdigest()
+
+
 def _build_user_response(user: User, csrf_token: Optional[str] = None) -> UserResponse:
     """Build a consistent UserResponse including the numeric role (0/1/2)."""
     effective_role = user.get_effective_role()
@@ -55,6 +85,7 @@ def _build_user_response(user: User, csrf_token: Optional[str] = None) -> UserRe
         last_name=user.last_name,
         role=effective_role,
         is_active=user.is_active,
+        is_email_verified=user.is_email_verified,
         is_staff=effective_role in (0, 1),
         is_superuser=effective_role == 0,
         date_joined=user.date_joined,
@@ -67,25 +98,156 @@ def _build_user_response(user: User, csrf_token: Optional[str] = None) -> UserRe
     "/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED
 )
 async def register(user_data: UserCreate):
-    """Register a new user."""
-    # Check if user already exists
-    existing_user = await User.find_one(User.email == user_data.email)
-    if existing_user:
+    """Register a new user and send a 6-digit OTP verification email via Resend."""
+    normalized_email = user_data.email.strip().lower()
+    existing_user = await User.find_one(User.email == normalized_email)
+
+    if existing_user and existing_user.is_email_verified:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="Email already registered"
         )
 
-    # Create new user
-    user = User(
-        email=user_data.email,
-        phone=user_data.phone,
-        first_name=user_data.first_name,
-        last_name=user_data.last_name,
-        hashed_password=User.get_password_hash(user_data.password),
-    )
-    await user.insert()
+    otp_code = _generate_otp_code()
+    now = datetime.utcnow()
+    otp_expires_at = now + timedelta(minutes=settings.OTP_EXPIRE_MINUTES)
+    otp_hash = _hash_otp_code(normalized_email, otp_code)
+
+    # Dispatch the email before persisting so a Resend error never leaves an orphan record
+    await send_otp_email(normalized_email, user_data.first_name, otp_code)
+
+    if existing_user:
+        existing_user.phone = user_data.phone
+        existing_user.first_name = user_data.first_name
+        existing_user.last_name = user_data.last_name
+        existing_user.hashed_password = User.get_password_hash(user_data.password)
+        existing_user.is_email_verified = False
+        existing_user.email_otp_hash = otp_hash
+        existing_user.email_otp_expires_at = otp_expires_at
+        existing_user.email_otp_sent_at = now
+        existing_user.email_otp_attempts = 0
+        await existing_user.save()
+        user = existing_user
+    else:
+        user = User(
+            email=normalized_email,
+            phone=user_data.phone,
+            first_name=user_data.first_name,
+            last_name=user_data.last_name,
+            hashed_password=User.get_password_hash(user_data.password),
+            is_email_verified=False,
+            email_otp_hash=otp_hash,
+            email_otp_expires_at=otp_expires_at,
+            email_otp_sent_at=now,
+            email_otp_attempts=0,
+        )
+        await user.insert()
 
     return _build_user_response(user)
+
+
+@router.post("/verify-otp", response_model=UserResponse)
+async def verify_otp(payload: VerifyOtpRequest, response: Response):
+    """Verify a user's email with the 6-digit OTP and sign them in."""
+    normalized_email = payload.email.strip().lower()
+    code = _normalize_otp_code(payload.code)
+
+    if len(code) != 6 or not code.isdigit():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid verification code",
+        )
+
+    user = await User.find_one(User.email == normalized_email)
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid verification code",
+        )
+
+    if user.is_email_verified:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Email is already verified",
+        )
+
+    if user.email_otp_attempts >= settings.OTP_MAX_ATTEMPTS:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many invalid attempts. Please request a new code.",
+        )
+
+    now = datetime.utcnow()
+    if (
+        not user.email_otp_hash
+        or not user.email_otp_expires_at
+        or now > user.email_otp_expires_at
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Verification code has expired. Please request a new code.",
+        )
+
+    expected_hash = _hash_otp_code(normalized_email, code)
+    if not secrets.compare_digest(user.email_otp_hash, expected_hash):
+        user.email_otp_attempts += 1
+        await user.save()
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid verification code",
+        )
+
+    user.is_email_verified = True
+    user.email_otp_hash = None
+    user.email_otp_expires_at = None
+    user.email_otp_sent_at = None
+    user.email_otp_attempts = 0
+    user.last_login = now
+    await user.save()
+
+    csrf_token = _issue_session(response, user)
+    return _build_user_response(user, csrf_token=csrf_token)
+
+
+@router.post("/resend-otp", response_model=OtpSentResponse)
+async def resend_otp(payload: ResendOtpRequest):
+    """Send a fresh 6-digit OTP email for an unverified account."""
+    normalized_email = payload.email.strip().lower()
+    user = await User.find_one(User.email == normalized_email)
+
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="User not found",
+        )
+
+    if user.is_email_verified:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Email is already verified",
+        )
+
+    now = datetime.utcnow()
+    if user.email_otp_sent_at:
+        elapsed = (now - user.email_otp_sent_at).total_seconds()
+        if elapsed < settings.OTP_RESEND_COOLDOWN_SECONDS:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Please wait before requesting a new code",
+            )
+
+    otp_code = _generate_otp_code()
+    await send_otp_email(normalized_email, user.first_name, otp_code)
+
+    user.email_otp_hash = _hash_otp_code(normalized_email, otp_code)
+    user.email_otp_expires_at = now + timedelta(minutes=settings.OTP_EXPIRE_MINUTES)
+    user.email_otp_sent_at = now
+    user.email_otp_attempts = 0
+    await user.save()
+
+    return OtpSentResponse(
+        detail="Verification code sent",
+        cooldown_seconds=settings.OTP_RESEND_COOLDOWN_SECONDS,
+    )
 
 
 @router.post("/login", response_model=UserResponse)
@@ -96,13 +258,20 @@ async def login(credentials: UserLogin, response: Response):
     httpOnly cookies so client-side JavaScript can't read them (mitigates
     XSS-based token theft). The frontend just gets the user profile back.
     """
-    user = await User.find_one(User.email == credentials.email)
+    user = await User.find_one(User.email == credentials.email.strip().lower())
+    if not user and credentials.email != credentials.email.strip().lower():
+        user = await User.find_one(User.email == credentials.email)
 
     if not user or not user.verify_password(credentials.password):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect email or password",
             headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    if not user.is_email_verified:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="Email not verified"
         )
 
     if not user.is_active:
@@ -204,6 +373,12 @@ async def google_login(payload: GoogleAuthRequest, response: Response):
             )
         if google_sub and not user.google_id:
             user.google_id = google_sub
+        if not user.is_email_verified:
+            user.is_email_verified = True
+            user.email_otp_hash = None
+            user.email_otp_expires_at = None
+            user.email_otp_sent_at = None
+            user.email_otp_attempts = 0
         user.last_login = datetime.utcnow()
         await user.save()
     else:

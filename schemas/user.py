@@ -34,6 +34,7 @@ class UserResponse(UserBase):
     id: str
     role: int = Field(default=2, ge=0, le=2)
     is_active: bool
+    is_email_verified: bool = True
     is_staff: bool
     is_superuser: bool
     date_joined: datetime
@@ -83,6 +84,26 @@ class GoogleAuthRequest(BaseModel):
 
     code: str = Field(min_length=1)
     redirect_uri: str = Field(min_length=1)
+
+
+class VerifyOtpRequest(BaseModel):
+    """Payload for verifying a 6-digit email OTP code."""
+
+    email: EmailStr
+    code: str = Field(min_length=6, max_length=6)
+
+
+class ResendOtpRequest(BaseModel):
+    """Payload for requesting a fresh email OTP code."""
+
+    email: EmailStr
+
+
+class OtpSentResponse(BaseModel):
+    """Response returned when an OTP verification email is dispatched."""
+
+    detail: str
+    cooldown_seconds: int
 
 
 class Token(BaseModel):

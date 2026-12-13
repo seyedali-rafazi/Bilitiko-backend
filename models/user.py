@@ -33,8 +33,14 @@ class User(Document):
     role: int = Field(default=UserRole.USER, ge=0, le=2)
 
     is_active: bool = True
+    is_email_verified: bool = True
     is_staff: bool = False
     is_superuser: bool = False
+
+    email_otp_hash: Optional[str] = None
+    email_otp_expires_at: Optional[datetime] = None
+    email_otp_sent_at: Optional[datetime] = None
+    email_otp_attempts: int = 0
 
     date_joined: datetime = Field(default_factory=datetime.utcnow)
     last_login: Optional[datetime] = None

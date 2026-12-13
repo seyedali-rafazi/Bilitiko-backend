@@ -62,6 +62,19 @@ class Settings(BaseSettings):
     GOOGLE_CLIENT_ID: str = config("GOOGLE_CLIENT_ID", default="", cast=str)
     GOOGLE_CLIENT_SECRET: str = config("GOOGLE_CLIENT_SECRET", default="", cast=str)
 
+    # Resend Email & OTP Verification
+    RESEND_API_KEY: str = config("RESEND_API_KEY", default="", cast=str)
+    EMAIL_FROM: str = config(
+        "EMAIL_FROM",
+        default=config("FROM_EMAIL", default="Bilitiko <noreply@mail.bilitiko.ir>"),
+        cast=str,
+    )
+    OTP_EXPIRE_MINUTES: int = config("OTP_EXPIRE_MINUTES", default=10, cast=int)
+    OTP_RESEND_COOLDOWN_SECONDS: int = config(
+        "OTP_RESEND_COOLDOWN_SECONDS", default=60, cast=int
+    )
+    OTP_MAX_ATTEMPTS: int = config("OTP_MAX_ATTEMPTS", default=5, cast=int)
+
     @property
     def cookie_domain(self) -> Optional[str]:
         """Return the cookie domain, or None for a host-only cookie."""
